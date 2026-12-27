@@ -1,0 +1,24 @@
+name: mac-tour
+on: workflow_dispatch
+
+jobs:
+  tour:
+    runs-on: macos-latest
+    timeout-minutes: 10
+    steps:
+      - name: Record a short tour
+        run: |
+          screencapture -v -C -V 60 mac.mov &
+          REC=$!
+          sleep 5                                  # desktop, Dock, menu bar
+          open /Applications;                sleep 10   # Finder
+          open -a "System Settings";         sleep 12
+          open -a Safari https://apple.com;  sleep 15
+          open -a Calculator;                sleep 8
+          wait $REC
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: mac-recording
+          path: mac.mov
