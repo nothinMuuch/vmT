@@ -1,0 +1,77 @@
+name: gamepad-record-test
+on: workflow_dispatch
+
+jobs:
+  test:
+    runs-on: windows-latest
+    timeout-minutes: 25
+    steps:
+      - name: Download game and Mesa (software OpenGL)
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release download 1.4 -R supertuxkart/stk-code -p "*win*.zip" -D dl
+          gh release download -R pal1000/mesa-dist-win -p "*release-msvc.7z" -D dl
+          Expand-Archive (Get-Item dl\*win*.zip | Select-Object -First 1) game
+          7z x (Get-Item dl\*.7z).FullName -omesa
+          $exe = Get-ChildItem game -Recurse -Filter supertuxkart.exe | Select-Object -First 1
+          Copy-Item mesa\x64\opengl32.dll, mesa\x64\libgallium_wgl.dll $exe.DirectoryName
+          "GAME_EXE=$($exe.FullName)" >> $env:GITHUB_ENV
+
+      - name: Install ViGEmBus (virtual controller driver)
+        shell: pwsh
+        run: |
+          Invoke-WebRequest https://github.com/nefarius/ViGEmBus/releases/download/v1.22.0/ViGEmBus_1.22.0_x64_x86_arm64.exe -OutFile vigem.exe
+          Start-Process .\vigem.exe -ArgumentList "/quiet","/norestart" -Wait
+
+      - name: Install tools
+        timeout-minutes: 8
+        run: |
+          choco install ffmpeg -y
+          pip install vgamepad
+
+      - name: Play and record
+        shell: pwsh
+        run: |
+          @'
+          import os, subprocess, time
+          import vgamepad as vg
+
+          pad = vg.VX360Gamepad()   # controller must exist before the game starts
+          pad.update()
+          time.sleep(3)
+
+          exe = os.environ["GAME_EXE"]
+          game = subprocess.Popen(
+              [exe, "--windowed", "--screensize=1024x768", "--track=lighthouse"],
+              cwd=os.path.dirname(exe))
+          time.sleep(40)            # loading is slow without a GPU
+
+          rec = subprocess.Popen(
+              ["ffmpeg", "-y", "-f", "gdigrab", "-framerate", "30", "-i", "desktop",
+               "-t", "60", "-c:v", "libx264", "-preset", "ultrafast",
+               "-pix_fmt", "yuv420p", "record.mp4"])
+
+          A = vg.XUSB_BUTTON.XUSB_GAMEPAD_A
+          i = 0
+          while rec.poll() is None:
+              pad.press_button(A)
+              pad.right_trigger(255)
+              pad.left_joystick_float([-0.5, 0.0, 0.5][i % 3], 0.0)
+              pad.update()
+              time.sleep(1)
+              pad.release_button(A)
+              pad.update()
+              time.sleep(0.5)
+              i += 1
+
+          game.kill()
+          '@ | Set-Content play.py
+          python play.py
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: recording
+          path: record.mp4
