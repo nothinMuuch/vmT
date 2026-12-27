@@ -1,24 +1,99 @@
-name: mac-tour
+name: mac-screens
 on: workflow_dispatch
 
 jobs:
   tour:
     runs-on: macos-latest
-    timeout-minutes: 10
+    timeout-minutes: 20
     steps:
-      - name: Record a short tour
+      - name: Install tools
+        run: brew install cliclick ffmpeg
+
+      - name: Tour with mouse and screenshots
+        timeout-minutes: 10
         run: |
-          screencapture -v -C -V 60 mac.mov &
-          REC=$!
-          sleep 5                                  # desktop, Dock, menu bar
-          open /Applications;                sleep 10   # Finder
-          open -a "System Settings";         sleep 12
-          open -a Safari https://apple.com;  sleep 15
-          open -a Calculator;                sleep 8
-          wait $REC
+          set +e
+          read W H <<< "$(osascript -l JavaScript -e 'ObjC.import("AppKit"); var s=$.NSScreen.mainScreen.frame.size; s.width+" "+s.height')"
+          W=${W%.*}; H=${H%.*}
+          echo "Screen: ${W}x${H}"
+
+          mkdir frames
+          ( n=0; while [ ! -f stop ]; do
+              n=$((n+1))
+              screencapture -x -C -t jpg "$(printf 'frames/%05d.jpg' $n)"
+              sleep 0.1
+            done ) &
+          SHOT=$!
+          START=$(date +%s)
+
+          say_step() { echo "== $1 (frames: $(ls frames | wc -l))"; }
+          mv_to()    { cliclick -e 60 m:$1,$2; sleep ${3:-1}; }
+          click()    { cliclick -e 60 m:$1,$2; cliclick c:.; sleep ${3:-2}; }
+          key()      { cliclick kp:$1; sleep 1; }
+
+          say_step "Dock hover"
+          for p in 30 37 44 51 58 65 72; do mv_to $((W*p/100)) $((H-30)); done
+
+          say_step "Apple menu"
+          click 20 12
+          for y in 40 70 100 130 160; do mv_to 60 $y; done
+          key esc
+
+          say_step "Right click on desktop"
+          cliclick -e 60 m:$((W/2)),$((H/2)); cliclick rc:.; sleep 2
+          for y in 20 50 80 110; do mv_to $((W/2+60)) $((H/2+y)); done
+          key esc
+
+          say_step "Finder"
+          open /Applications; sleep 6
+          for x in 35 45 55 65; do click $((W*x/100)) $((H/2)) 1; done
+
+          say_step "System Settings (About)"
+          open "x-apple.systempreferences:com.apple.SystemProfiler.AboutExtension"; sleep 10
+          for y in 35 50 65; do mv_to $((W/2)) $((H*y/100)); done
+
+          say_step "Safari"
+          open -a Safari https://apple.com; sleep 10
+          for x in 30 45 60 70; do mv_to $((W*x/100)) 110; done
+          mv_to $((W/2)) $((H/2)) 2
+
+          say_step "Terminal"
+          open -a Terminal; sleep 6
+          cliclick t:"sw_vers"; key return; sleep 3
+
+          say_step "TextEdit"
+          echo "" > note.txt; open -a TextEdit note.txt; sleep 6
+          cliclick -w 80 t:"Hello from my first Mac!"; sleep 3
+
+          say_step "Calculator"
+          open -a Calculator; sleep 5
+          cliclick -w 300 t:"125*8="; sleep 3
+
+          say_step "Preview"
+          screencapture -x shot.png; open -a Preview shot.png; sleep 6
+
+          say_step "Mission Control"
+          open -a "Mission Control"; sleep 2
+          for x in 25 50 75; do mv_to $((W*x/100)) $((H/2)); done
+          key esc
+
+          say_step "Apps / Launchpad"
+          open -a Apps || open -a Launchpad; sleep 4
+          for x in 30 45 60 70; do mv_to $((W*x/100)) $((H*45/100)); done
+          key esc
+
+          touch stop; wait $SHOT
+          SECS=$(( $(date +%s) - START ))
+          N=$(ls frames | wc -l | tr -d ' ')
+          echo "Captured $N frames in $SECS s"
+          FPS=$(echo "scale=3; $N/$SECS" | bc)
+          ffmpeg -y -framerate $FPS -i frames/%05d.jpg \
+            -vf "scale=trunc(iw/2)*2:trunc(ih/2)*2" -r 30 -c:v libx264 -pix_fmt yuv420p mac.mp4
 
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: mac-recording
-          path: mac.mov
+          name: mac-screens
+          path: |
+            mac.mp4
+            frames/
