@@ -31,17 +31,27 @@ jobs:
           [BitConverter]::GetBytes([int]$h).CopyTo($dm, 176)
           "resolution result: $([W]::ChangeDisplaySettingsW($dm, 0))"
 
+          # privacy setup screen
+          $key = "HKLM:\SOFTWARE\Policies\Microsoft\Windows\OOBE"
+          New-Item $key -Force | Out-Null
+          Set-ItemProperty $key DisablePrivacyExperience 1 -Type DWord
+          Get-Process WWAHost, UserOOBEBroker, msoobe, CloudExperienceHostBroker -ErrorAction SilentlyContinue | Stop-Process -Force
+          Start-Sleep 3
+
           # icon hide
           Set-ItemProperty "HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced" HideIcons 1
-          Stop-Process -Name explorer -Force
+          Stop-Process -Name explorer -Force -ErrorAction SilentlyContinue
           Start-Sleep 5
           if (-not (Get-Process explorer -ErrorAction SilentlyContinue)) { Start-Process explorer }
-          Start-Sleep 10
+          Start-Sleep 15
 
           # wallpaper
           [W]::SystemParametersInfoW(20, 0, "$PWD\wallpaper.png", 3)
           (New-Object -ComObject Shell.Application).MinimizeAll()
           Start-Sleep 5
+
+          # debug: cholti process
+          (Get-Process).ProcessName | Sort-Object -Unique
 
           # screenshot
           Add-Type -AssemblyName System.Windows.Forms, System.Drawing
